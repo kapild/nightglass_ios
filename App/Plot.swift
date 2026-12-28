@@ -350,21 +350,20 @@ struct Explorer: View {
                 }.frame(maxWidth: .infinity).padding(.vertical)
             }
             if night.minutes.count > 1 {
-                Slider(
-                    value: Binding(get: { Double(i) }, set: { selected = Int($0) }),
-                    in: 0...Double(night.minutes.count - 1), step: 1,
-                    onEditingChanged: sliderEditing
-                )
-                .accessibilityLabel("Selected minute")
-                .accessibilityValue(Pacific.time(night.minutes[i].id))
-                .overlay {
+                VStack(spacing: 2) {
+                    Slider(
+                        value: Binding(get: { Double(i) }, set: { selected = Int($0) }),
+                        in: 0...Double(night.minutes.count - 1), step: 1,
+                        onEditingChanged: sliderEditing
+                    )
+                    .accessibilityLabel("Selected minute")
+                    .accessibilityValue(Pacific.time(night.minutes[i].id))
                     if showTip && style.liveTip {
                         SliderTip(
                             minute: night.minutes[i], lanes: visibleLanes, source: night.stages.first?.source,
                             fraction: CGFloat(i) / CGFloat(night.minutes.count - 1))
                     }
                 }
-                .zIndex(5)
                 .onDisappear {
                     dismissal?.cancel()
                     showTip = false
@@ -689,35 +688,24 @@ private struct SliderTip: View {
         .monospacedDigit().padding(12)
         .background(Color.tile, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Color.primary.opacity(0.18), lineWidth: 1) }
-        .shadow(color: .black.opacity(0.30), radius: 9, y: 3)
     }
-    private func pointer(_ above: Bool) -> some View {
-        GeometryReader { geo in
-            let x = 16 + max(0, geo.size.width - 32) * fraction
-            Path { path in
-                path.move(to: CGPoint(x: x - 8, y: above ? 0 : 8))
-                path.addLine(to: CGPoint(x: x + 8, y: above ? 0 : 8))
-                path.addLine(to: CGPoint(x: x, y: above ? 8 : 0))
-                path.closeSubpath()
-            }.fill(Color.tile)
-        }.frame(height: 8)
-    }
+
     var body: some View {
-        GeometryReader { proxy in
-            let needed = CGFloat(69 + ((lanes.count + 1) / 2) * 23)
-            let above = proxy.frame(in: .scrollView).minY >= needed
-            Color.clear
-                .overlay(alignment: above ? .bottom : .top) {
-                    VStack(spacing: -1) {
-                        if !above { pointer(false) }
-                        panel
-                        if above { pointer(true) }
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .offset(y: above ? -proxy.size.height - 2 : proxy.size.height + 2)
-                }
+        // Keep the readout in the scroll layout below the slider, even near the bottom edge.
+        VStack(spacing: -1) {
+            GeometryReader { geo in
+                let x = 16 + max(0, geo.size.width - 32) * fraction
+                Path { path in
+                    path.move(to: CGPoint(x: x - 8, y: 8))
+                    path.addLine(to: CGPoint(x: x, y: 0))
+                    path.addLine(to: CGPoint(x: x + 8, y: 8))
+                    path.closeSubpath()
+                }.fill(Color.tile)
+            }.frame(height: 8)
+            panel
         }
-        .allowsHitTesting(false).accessibilityHidden(true)
+        .fixedSize(horizontal: false, vertical: true)
+        .allowsHitTesting(false)
     }
 }
 

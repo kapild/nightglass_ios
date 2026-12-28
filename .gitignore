@@ -1,0 +1,23 @@
+.DS_Store
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+
+# Local signing material and private sensor exports
+*.p12
+*.mobileprovision
+*.p8
+.env
+.env.*
+/PrivateData/
+/Exports/
+*.csv
+*.zip
+*.mov
+*.night
+*.notes
+*.stats
+!Tests/Fixtures/*.csv
+!Tests/Fixtures/*.zip

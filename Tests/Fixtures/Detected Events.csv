@@ -1,0 +1,4 @@
+Type,Timestamp,End Time,Peak dB,Source,Silence Start,Silence Duration (s),Recovery Strength (dB),Silent,Likely Full Airway Blockage,Cluster,Position in Cluster,Recovery Sound,Sleep Stage
+snoring,2026-12-20T23:59:00-08:00,2026-12-21T00:00:00-08:00,50,Mic,,,,,,,,,
+loud_sound,2026-12-21T00:00:00-08:00,2026-12-21T00:01:00-08:00,60,Mic,,,,,,,,,
+breathing_disruption,2026-12-21T00:00:00-08:00,2026-12-21T00:01:00-08:00,65,Mic,2026-12-20T23:59:48-08:00,12,8,No,Yes,1,2,"a, ""sound""",Deep

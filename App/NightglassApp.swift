@@ -934,22 +934,86 @@ private struct WakeDial: View {
     }
 }
 
+private struct BedtimeMotionView: View {
+    let bedtime: Date
+    @State private var requested = false
+    @State private var changes: [String]?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("This iPhone · movement").fontWeight(.semibold).foregroundStyle(.primary)
+            if let changes {
+                ForEach(changes, id: \.self) { change in Text(change) }
+                Text("Nearest activity changes up to 30 min before and 15 min after the start. Phone movement doesn’t change the estimate.")
+            } else if !requested && BedtimeMotion.needsPermission {
+                Text("Compare recent activity on this phone with your bedtime. This is optional.")
+                Button("Check iPhone movement") { requested = true }
+                    .buttonStyle(.bordered).foregroundStyle(Color.sea)
+            } else {
+                ProgressView("Checking activity history…")
+            }
+        }
+        .task(id: requested) {
+            guard requested || !BedtimeMotion.needsPermission else { return }
+            let result = await BedtimeMotion.history(around: bedtime)
+            if !Task.isCancelled { changes = result }
+        }
+    }
+}
+
+private struct BedtimeDetails: View {
+    let evidence: BedtimeEvidence
+
+    private var explanation: String {
+        switch evidence.basis {
+        case .watchInBed: return "Starts at the Watch’s recorded In bed time."
+        case .maskOn: return "Uses the CPAP mask-on time. That session was active when the Watch recorded the first stage."
+        case .firstStage: return "Uses the first Watch stage. No earlier Watch bedtime or paired mask session covered that stage. You may have started trying to sleep earlier."
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(WakeLabels.timeRange(evidence.window, precise: true)).font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+            Text(explanation)
+            if let maskOn = evidence.maskOn {
+                LabeledContent("CPAP · Mask on", value: WakeLabels.short.string(from: maskOn))
+            }
+            LabeledContent("First Watch stage", value: WakeLabels.seconds.string(from: evidence.watchStart))
+            if let asleep = evidence.firstSleep {
+                LabeledContent("First sleep stage", value: WakeLabels.seconds.string(from: asleep))
+                if asleep > evidence.window.start {
+                    LabeledContent("To first recorded sleep", value: ringTime(asleep.timeIntervalSince(evidence.window.start)))
+                }
+            }
+            LabeledContent("End of last Watch stage", value: WakeLabels.seconds.string(from: evidence.window.end))
+            Text(evidence.watchSource)
+            Text("Elapsed time includes awakenings and gaps, even if you got up.")
+            Divider()
+            BedtimeMotionView(bedtime: evidence.window.start).id(evidence.window.start)
+        }
+        .font(.caption).foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8)
+    }
+}
+
 private struct BedTimeRow: View {
     let readings: SleepHighlights
     @State private var showDetails = false
 
     var body: some View {
-        if let window = readings.bedWindow {
+        if let evidence = readings.bedtime {
             VStack(spacing: 7) {
                 Button {
                     showDetails.toggle()
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "bed.double.fill").foregroundStyle(Color.sea)
-                        Text(readings.bedStartSource == nil ? "Est. time in bed" : "Time in bed")
+                        Text(evidence.basis == .watchInBed ? "Time in bed" : "Est. time in bed")
                             .font(.subheadline).foregroundStyle(.secondary)
                         Spacer(minLength: 4)
-                        Text(ringTime(window.duration))
+                        Text(ringTime(evidence.window.duration))
                             .font(.system(.headline, design: .rounded).monospacedDigit())
                         Image(systemName: showDetails ? "chevron.up" : "chevron.down")
                             .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -961,17 +1025,7 @@ private struct BedTimeRow: View {
                 .buttonStyle(.plain)
                 .accessibilityHint(showDetails ? "Hide calculation" : "Show how time in bed was calculated")
                 if showDetails {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(WakeLabels.timeRange(window, precise: true)).fontWeight(.semibold)
-                        if let source = readings.bedStartSource {
-                            Text("Start from In bed · " + source)
-                        } else {
-                            Text("The first recorded stage estimates when you started trying to sleep.")
-                        }
-                        Text("Ends with the last sleep or Awake stage. The elapsed time includes awakenings and gaps, even if you got up.")
-                    }
-                    .font(.caption).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8)
+                    BedtimeDetails(evidence: evidence)
                 }
             }
         }

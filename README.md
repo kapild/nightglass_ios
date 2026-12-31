@@ -75,7 +75,17 @@ The 12-hour clock runs clockwise in Pacific time. The small and expanded faces u
 
 Long recordings and changes in Pacific UTC offset get additional clock pages to prevent overlapping times. The list covers the whole night. Selecting an interval opens the page containing its start. An interval crossing a page boundary still counts once. The clock flags conflicts between recorded sleep and Awake and draws Awake on top. Specific sleep stages take precedence over unspecified sleep. If different specific sleep stages overlap, the clock shows their colors at the same angle. Tap that slice to see both labels. The clock display does not change the underlying readings or totals.
 
-**Time in bed** on Timeline and Night measures elapsed time through the end of the last recorded sleep or Awake stage. If a logged In bed interval covers or ends at the first stage, the window starts at the beginning of that connected block. Otherwise **Est. time in bed** starts at the first recorded stage. Tap the row to check the endpoints and start source. The window includes awakenings, time out of bed and gaps between stages. Gaps remain unknown in the charts and do not add sleep. The row requires a known stage. Night also shows the separate total of explicit In bed intervals when available. Trends uses the explicit total.
+### How Nightglass estimates bedtime
+
+Tap **Time in bed** on Timeline or Night to see the evidence. The elapsed window ends when the last identified Apple Watch sleep or Awake stage ends. A labeled Watch export can provide the stages. Nightglass uses the following order for the start.
+
+1. A recorded In bed block from the same Watch source covering or touching the first stage.
+2. A **paired** CPAP mask-on session already active at the first Watch stage. Check the mask-on and mask-off times after reviewing myAir screenshots. Earlier mask fittings, unmatched events and later restarts do not move bedtime.
+3. The first Watch sleep or Awake stage.
+
+The second and third options are estimates. A Watch stage is required to calculate the window. O2Ring wear, mattress movement, snore recording start and other sensors do not set either endpoint. The window includes awakenings, time out of bed and gaps. The gap before the first recorded sleep stage is an elapsed interval, and can include unobserved time. Missing stages stay unknown on the chart and do not add sleep. Night also shows the separate total of explicit In bed records across providers when available. Trends uses this logged total.
+
+**Optional iPhone movement** — Expand the bedtime row and tap **Check iPhone movement** to grant Motion & Fitness access on the main iPhone. Opening the details after authorization requests recent history from that phone. There is no background recording or overnight action. Apple retains [at most seven days of activity changes](https://developer.apple.com/documentation/coremotion/cmmotionactivitymanager/queryactivitystarting(from:to:to:withhandler:)). Nightglass shows the nearest medium or high confidence change in the preceding 30 minutes and following 15 minutes when available. These records describe the phone. Stationary can mean it was on a table. Missing history does not imply stillness. This check never changes bedtime or the wake count. Results are temporary and excluded from exports.
 
 The time range under Total sleep runs from the first known stage through the last. Only recorded sleep intervals count toward the duration. Deep sleep shows both duration and its fraction of total sleep. For example, 54 minutes out of 6 hours 24 minutes is 14%. Total sleep, Awake and Wake-ups use plain circles without targets. A dash indicates unavailable data.
 

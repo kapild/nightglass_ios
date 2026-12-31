@@ -41,6 +41,8 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSMotionUsageDescription</key>
+	<string>Show this iPhone’s recent movement around bedtime so you can compare it with your Apple Watch and CPAP times.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Read your sleep stages, vital signs, activity, high heart rate events and logged medication doses to compare them with your other overnight recordings.</string>
 	<key>UIApplicationSceneManifest</key>

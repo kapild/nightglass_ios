@@ -1,3 +1,4 @@
+import CoreMotion
 import Foundation
 import HealthKit
 import ImageIO
@@ -142,5 +143,65 @@ enum Screenshot {
             row.sorted { $0.boundingBox.minX < $1.boundingBox.minX }.compactMap { $0.topCandidates(1).first?.string }
                 .joined(separator: " ")
         }.joined(separator: "\n")
+    }
+}
+
+/// Historical classifications on the iPhone running Nightglass. Read only when
+/// the user opens the detail, without collecting background accelerometer data.
+enum BedtimeMotion {
+    static var needsPermission: Bool {
+        CMMotionActivityManager.isActivityAvailable()
+            && CMMotionActivityManager.authorizationStatus() == .notDetermined
+    }
+
+    static func history(around bedtime: Date) async -> [String] {
+        let unavailable = ["No activity history available for this time."]
+        let denied = ["Motion access is off. You can allow Nightglass in Settings → Privacy & Security → Motion & Fitness."]
+        guard Bundle.main.object(forInfoDictionaryKey: "NSMotionUsageDescription") != nil else {
+            return ["Update Nightglass with the matching Info.plist to enable movement history."]
+        }
+        guard CMMotionActivityManager.isActivityAvailable() else {
+            return ["Activity history is unavailable on this device."]
+        }
+        switch CMMotionActivityManager.authorizationStatus() {
+        case .denied, .restricted: return denied
+        default: break
+        }
+        let start = bedtime.addingTimeInterval(-30 * 60)
+        let end = min(bedtime.addingTimeInterval(15 * 60), Date())
+        guard start < end, end > Date().addingTimeInterval(-7 * 86400) else { return unavailable }
+        let manager = CMMotionActivityManager()
+        return await withCheckedContinuation { continuation in
+            manager.queryActivityStarting(from: start, to: end, to: .main) { [manager] items, error in
+                defer { withExtendedLifetime(manager) {} }
+                if CMMotionActivityManager.authorizationStatus() == .denied {
+                    continuation.resume(returning: denied)
+                    return
+                }
+                guard error == nil, let items, !items.isEmpty else {
+                    continuation.resume(returning: unavailable)
+                    return
+                }
+                let clock = Pacific.format("h:mm:ss a z")
+                var before: String?
+                var after: String?
+                for item in items.sorted(by: { $0.startDate < $1.startDate }) {
+                    guard item.startDate >= start, item.startDate < end, item.confidence != .low else { continue }
+                    var labels = [String]()
+                    if item.walking { labels.append("Walking") }
+                    if item.running { labels.append("Running") }
+                    if item.cycling { labels.append("Cycling") }
+                    if item.automotive { labels.append("In vehicle") }
+                    if item.stationary { labels.append("Stationary") }
+                    guard !labels.isEmpty else { continue }
+                    let line = labels.joined(separator: " / ") + " · " + clock.string(from: item.startDate)
+                    if item.startDate < bedtime { before = line }
+                    else { after = line; break }
+                }
+                let changes = [before, after].compactMap { $0 }
+                continuation.resume(returning: changes.isEmpty
+                    ? ["No medium or high confidence activity changes reported in this window."] : changes)
+            }
+        }
     }
 }

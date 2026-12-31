@@ -291,7 +291,7 @@ final class ImportTests: XCTestCase {
         XCTAssertEqual(h.timeInBed, 7 * 3600)
         XCTAssertEqual(h.bedWindow?.start, midnight.addingTimeInterval(-3600))
         XCTAssertEqual(h.bedWindow?.end, midnight.addingTimeInterval(21600))
-        XCTAssertNil(h.bedStartSource)
+        XCTAssertEqual(h.bedtime?.basis, .firstStage)
         XCTAssertEqual(h.sleep, 17300)
         XCTAssertNil(h.efficiency)
         XCTAssertNil(Summary(night).values[.bed])
@@ -306,12 +306,69 @@ final class ImportTests: XCTestCase {
             sleepLabel("Awake", 3600, 3660),
         ]
         let night = Timeline(key, rows)
-        XCTAssertEqual(night.highlights.bedStartSource, "Health · Phone")
-        XCTAssertEqual(night.highlights.timeInBed, 4560)
+        XCTAssertEqual(night.highlights.bedtime?.basis, .watchInBed)
+        XCTAssertEqual(night.highlights.timeInBed, 3760)
         XCTAssertEqual(night.highlights.bedWindow?.end, midnight.addingTimeInterval(3660))
         XCTAssertEqual(Summary(night).values[.bed], 6600)
         XCTAssertNil(Timeline(key, [sleepLabel("In bed", 0, 60)]).highlights.bedWindow)
         XCTAssertNil(Timeline(key, []).highlights.timeInBed)
+    }
+
+    func testBedtimeUsesPairedCPAPAtFirstWatchStageOnly() throws {
+        let rows = [
+            sleepLabel("Awake", 0, 90), sleepLabel("Core", 90, 4000),
+            PAPText.row(.maskOn, at: midnight.addingTimeInterval(-600), duration: nil),
+            PAPText.row(.maskOff, at: midnight.addingTimeInterval(200), duration: nil),
+            PAPText.row(.maskOn, at: midnight.addingTimeInterval(900), duration: nil),
+            PAPText.row(.maskOff, at: midnight.addingTimeInterval(9000), duration: nil),
+        ]
+        let h = Timeline(key, rows.reversed()).highlights
+        let evidence = try XCTUnwrap(h.bedtime)
+        XCTAssertEqual(evidence.basis, .maskOn)
+        XCTAssertEqual(evidence.firstSleep, midnight.addingTimeInterval(90))
+        XCTAssertEqual(evidence.watchStart, midnight)
+        XCTAssertEqual(evidence.maskOn, midnight.addingTimeInterval(-600))
+        XCTAssertEqual(h.timeInBed, 4600)
+        XCTAssertEqual(h.sleep, 3910)
+        XCTAssertEqual(h.awake, 90)
+        let withBed = Timeline(key, rows + [sleepLabel("In bed", -1200, 1200)]).highlights
+        XCTAssertEqual(withBed.bedtime?.basis, .watchInBed)
+        XCTAssertEqual(withBed.timeInBed, 5200)
+        XCTAssertEqual(withBed.bedtime?.maskOn, evidence.maskOn)
+    }
+
+    func testBedtimeRejectsUnmatchedEarlierOrLateMaskAndOtherSensors() {
+        let early = midnight.addingTimeInterval(-3600)
+        let rows = [
+            sleepLabel("Core", 0, 300), sleepLabel("Awake", 300, 400),
+            sleepLabel("In bed", -5000, 4500, source: "Health · iPhone"),
+            Reading(.ringOxygen, early, "O2Ring S", "Oxygen Level", 97),
+            Reading(.ringMotion, early, "O2Ring S", "Motion", 2),
+            Reading(.gyro, early, "iPhone X · Sensor Logger", "Gyroscope max", 0.5),
+            Reading(.recording, early, "SnoreTimeline", "Recording", end: midnight),
+            Reading(.steps, early, "Health · iPhone", "Steps", 45),
+        ]
+        let on = PAPText.row(.maskOn, at: early, duration: nil)
+        let off = PAPText.row(.maskOff, at: midnight, duration: nil)
+        let late = PAPText.row(.maskOn, at: midnight.addingTimeInterval(10), duration: nil)
+        let end = PAPText.row(.maskOff, at: midnight.addingTimeInterval(1000), duration: nil)
+        for extra in [[], [on], [on, off], [late, end]] {
+            let h = Timeline(key, rows + extra).highlights
+            XCTAssertEqual(h.bedtime?.basis, .firstStage)
+            XCTAssertNil(h.bedtime?.maskOn)
+            XCTAssertEqual(h.timeInBed, 400)
+        }
+        XCTAssertNil(Timeline(key, [on, end]).highlights.bedtime)
+        XCTAssertNil(Timeline(key, [sleepLabel("Core", 0, 100, source: "Health · Phone")]).highlights.bedtime)
+    }
+
+    func testBedtimeAcceptsExplicitlyLabeledWatchExport() throws {
+        let stage = Reading(.stage, midnight, "SnoreTimeline", "REM",
+                            end: midnight.addingTimeInterval(60), extra: ["Watch Stage": "REM"])
+        let night = Timeline(key, [stage])
+        XCTAssertEqual(night.highlights.bedtime?.watchSource, "SnoreTimeline")
+        XCTAssertEqual(night.highlights.timeInBed, 60)
+        XCTAssertEqual(Timeline(key, try read("Sleep Stages.csv")).highlights.timeInBed, 120)
     }
 
     func testBedWindowUsesElapsedTimeAcrossClockChanges() throws {

@@ -179,7 +179,6 @@ public struct Timeline {
         let primary = (withSleep.isEmpty ? Array(providers.keys) : withSleep).sorted().max { rank($0) < rank($1) }
         let selected = primary.flatMap { providers[$0] } ?? []
         stages = selected
-        highlights = SleepHighlights(stages: selected, allStages: sleep)
         if providers.count > 1 {
             alerts.append("Sleep totals use \(primary!). Other stage sources remain in minute details.")
         }
@@ -199,6 +198,7 @@ public struct Timeline {
         }
         if on != nil { alerts.append("Mask on has no matching Mask off. Duration unknown.") }
         mask = spans
+        highlights = SleepHighlights(stages: selected, allStages: sleep, masks: spans)
         let window = Pacific.window(key)
         let sampled = sorted.filter { !$0.auxiliary }
         let markers: Set<Metric> = [
@@ -487,6 +487,60 @@ public struct WakeClock {
     }
 }
 
+/// Only identified Watch stages anchor a bedtime window. A Watch export
+/// can supply the stages even when the HealthKit read is unavailable.
+public struct BedtimeEvidence {
+    public enum Start: Equatable { case watchInBed, maskOn, firstStage }
+    public let window: DateInterval
+    public let basis: Start
+    public let watchSource: String
+    public let watchStart: Date
+    public let firstSleep: Date?
+    public let maskOn: Date?
+
+    private static func fromWatch(_ item: Reading) -> Bool {
+        if item.source.localizedCaseInsensitiveContains("watch") { return true }
+        guard item.source.hasPrefix("SnoreTimeline") else { return false }
+        return item.extra.contains { field, value in
+            let name = field.lowercased().filter(\.isLetter)
+            if ["watchstage", "applewatch", "applewatchstage"].contains(name) {
+                return value == item.label
+            }
+            return ["provider", "stagesource"].contains(name) && value.localizedCaseInsensitiveContains("watch")
+        }
+    }
+
+    init?(stages: [Reading], masks: [Reading]) {
+        let watch = stages.filter { Self.fromWatch($0) && ($0.end ?? $0.start) > $0.start }
+        let samples = watch.filter { WakeClock.Stage(rawValue: $0.stageName) != nil }
+        guard let first = samples.first, let end = samples.compactMap(\.end).max() else { return nil }
+        watchSource = first.source
+        watchStart = first.start
+        firstSleep = samples.first { $0.stageName != "Awake" }?.start
+
+        // Work backwards from the first Watch stage through touching or
+        // overlapping Watch In bed intervals. A separate earlier session cannot extend it.
+        var inBed: Date?
+        for row in watch.reversed() where row.stageName == "In bed" && row.start <= first.start {
+            if let stop = row.end, stop >= (inBed ?? first.start) { inBed = row.start }
+        }
+        // A later mask restart, an earlier mask fitting and an unmatched Mask on
+        // cannot move bedtime. Only use a paired interval active at the first stage.
+        let mask = masks.last { $0.start <= first.start && ($0.end ?? $0.start) > first.start }
+        maskOn = mask?.start
+        if let inBed {
+            basis = .watchInBed
+            window = DateInterval(start: inBed, end: end)
+        } else if let mask {
+            basis = .maskOn
+            window = DateInterval(start: mask.start, end: end)
+        } else {
+            basis = .firstStage
+            window = DateInterval(start: first.start, end: end)
+        }
+    }
+}
+
 /// Duration math for the header readings. Intervals are half-open.
 /// Compute once per loaded night so moving the cursor never rescans all samples.
 public struct SleepHighlights {
@@ -498,15 +552,15 @@ public struct SleepHighlights {
     public let estimated: Bool
     public let clock: WakeClock
     /// Elapsed window, distinct from both total sleep and the sum of logged In bed intervals.
-    public let bedWindow: DateInterval?
-    public let bedStartSource: String?
+    public let bedtime: BedtimeEvidence?
+    public var bedWindow: DateInterval? { bedtime?.window }
     public var timeInBed: TimeInterval? { bedWindow?.duration }
     public var deepShare: Double? {
         guard let deep, let sleep, sleep > 0 else { return nil }
         return deep / sleep
     }
 
-    init(stages: [Reading], allStages: [Reading]) {
+    init(stages: [Reading], allStages: [Reading], masks: [Reading]) {
         func merged(_ rows: [Reading]) -> [DateInterval] {
             var result = [DateInterval]()
             // Timeline sorts its input before selecting providers.
@@ -551,18 +605,7 @@ public struct SleepHighlights {
         // denominator if it covers sleep and every in-bed second has a stage.
         let conflict = overlap(asleep, waking) > 0
         clock = WakeClock(stages: stages, waking: waking, conflict: conflict)
-        // Use the In bed block containing the first stage, if any. Ignore unrelated
-        // earlier bed sessions and stop at the last stage, even if sensors run on.
-        if let span = clock.span {
-            let block = bed.first { $0.start <= span.start && $0.end >= span.start }
-            bedWindow = DateInterval(start: block?.start ?? span.start, end: span.end)
-            bedStartSource = block.flatMap { interval in
-                bedRows.first { $0.start == interval.start }?.source
-            }
-        } else {
-            bedWindow = nil
-            bedStartSource = nil
-        }
+        bedtime = BedtimeEvidence(stages: stages, masks: masks)
         let inBedSleep = overlap(asleep, bed)
         if s == 0 || conflict {
             efficiency = nil

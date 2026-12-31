@@ -487,7 +487,7 @@ public struct WakeClock {
     }
 }
 
-/// Duration math for the five header readings. Intervals are half-open.
+/// Duration math for the header readings. Intervals are half-open.
 /// Compute once per loaded night so moving the cursor never rescans all samples.
 public struct SleepHighlights {
     public let sleep: TimeInterval?
@@ -497,6 +497,10 @@ public struct SleepHighlights {
     public let efficiency: Double?
     public let estimated: Bool
     public let clock: WakeClock
+    /// Elapsed window, distinct from both total sleep and the sum of logged In bed intervals.
+    public let bedWindow: DateInterval?
+    public let bedStartSource: String?
+    public var timeInBed: TimeInterval? { bedWindow?.duration }
     public var deepShare: Double? {
         guard let deep, let sleep, sleep > 0 else { return nil }
         return deep / sleep
@@ -534,7 +538,8 @@ public struct SleepHighlights {
         let asleep = merged(stages.filter { ["Core", "Deep", "REM", "Asleep"].contains($0.stageName) })
         let waking = merged(stages.filter { $0.stageName == "Awake" })
         let deepSpans = merged(stages.filter { $0.stageName == "Deep" })
-        let bed = merged(allStages.filter { $0.stageName == "In bed" })
+        let bedRows = allStages.filter { $0.stageName == "In bed" && ($0.end ?? $0.start) > $0.start }
+        let bed = merged(bedRows)
         let s = length(asleep)
         let w = length(waking)
         let b = length(bed)
@@ -546,6 +551,18 @@ public struct SleepHighlights {
         // denominator if it covers sleep and every in-bed second has a stage.
         let conflict = overlap(asleep, waking) > 0
         clock = WakeClock(stages: stages, waking: waking, conflict: conflict)
+        // Use the In bed block containing the first stage, if any. Ignore unrelated
+        // earlier bed sessions and stop at the last stage, even if sensors run on.
+        if let span = clock.span {
+            let block = bed.first { $0.start <= span.start && $0.end >= span.start }
+            bedWindow = DateInterval(start: block?.start ?? span.start, end: span.end)
+            bedStartSource = block.flatMap { interval in
+                bedRows.first { $0.start == interval.start }?.source
+            }
+        } else {
+            bedWindow = nil
+            bedStartSource = nil
+        }
         let inBedSleep = overlap(asleep, bed)
         if s == 0 || conflict {
             efficiency = nil

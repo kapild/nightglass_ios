@@ -275,6 +275,57 @@ final class ImportTests: XCTestCase {
         }
     }
 
+    func testBedWindowSpansAwakeningsAndGapsWithoutChangingSleep() throws {
+        let rows = [
+            sleepLabel("Awake", -3600, -2700),
+            sleepLabel("Core", -2700, 7200),
+            sleepLabel("Deep", 7100, 9000),
+            sleepLabel("REM", 14400, 20000),
+            sleepLabel("Awake", 19980, 21600),
+            sleepLabel("Unknown", 21600, 25200),
+            sleepLabel("Core", -5400, 23500, source: "SnoreTimeline · Watch"),
+            Reading(.ringPulse, midnight.addingTimeInterval(27000), "O2Ring S", "Pulse Rate", 70),
+        ]
+        let night = Timeline(key, rows.reversed())
+        let h = night.highlights
+        XCTAssertEqual(h.timeInBed, 7 * 3600)
+        XCTAssertEqual(h.bedWindow?.start, midnight.addingTimeInterval(-3600))
+        XCTAssertEqual(h.bedWindow?.end, midnight.addingTimeInterval(21600))
+        XCTAssertNil(h.bedStartSource)
+        XCTAssertEqual(h.sleep, 17300)
+        XCTAssertNil(h.efficiency)
+        XCTAssertNil(Summary(night).values[.bed])
+    }
+
+    func testBedWindowUsesConnectedBedStartAndEndsAtLastStage() {
+        let rows = [
+            sleepLabel("In bed", -7200, -6300, source: "Health · Phone"),
+            sleepLabel("In bed", -900, -100, source: "Health · Phone"),
+            sleepLabel("In bed", -100, 4800, source: "Health · Watch"),
+            sleepLabel("Core", 0, 3600),
+            sleepLabel("Awake", 3600, 3660),
+        ]
+        let night = Timeline(key, rows)
+        XCTAssertEqual(night.highlights.bedStartSource, "Health · Phone")
+        XCTAssertEqual(night.highlights.timeInBed, 4560)
+        XCTAssertEqual(night.highlights.bedWindow?.end, midnight.addingTimeInterval(3660))
+        XCTAssertEqual(Summary(night).values[.bed], 6600)
+        XCTAssertNil(Timeline(key, [sleepLabel("In bed", 0, 60)]).highlights.bedWindow)
+        XCTAssertNil(Timeline(key, []).highlights.timeInBed)
+    }
+
+    func testBedWindowUsesElapsedTimeAcrossClockChanges() throws {
+        for (stamp, endStamp, hours) in [
+            ("2026-03-08T00:30:00-08:00", "2026-03-08T04:30:00-07:00", 3),
+            ("2026-11-01T00:30:00-07:00", "2026-11-01T04:30:00-08:00", 5),
+        ] {
+            let start = try XCTUnwrap(Pacific.instant(stamp))
+            let end = try XCTUnwrap(Pacific.instant(endStamp))
+            let stage = Reading(.stage, start, "Health · Watch", "Asleep", end: end)
+            XCTAssertEqual(Timeline(Pacific.night(start), [stage]).highlights.timeInBed, Double(hours * 3600))
+        }
+    }
+
     func testHeaderUsesUniqueIntervalsAndExplicitBed() throws {
         let records = [
             sleepLabel("In bed", 0, 600, source: "Health · Phone"),

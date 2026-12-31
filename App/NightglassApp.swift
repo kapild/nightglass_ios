@@ -247,17 +247,22 @@ struct SummaryPage: View {
             )
             .foregroundStyle(Color.sea)
             VStack(spacing: 12) {
+                if night.highlights.bedWindow != nil {
+                    BedTimeRow(readings: night.highlights)
+                }
                 let shown = Stat.allCases.filter { stat in
-                    night.ring.count > 0 || ![Stat.ringMean, .ringMinimum, .ringBelow].contains(stat)
+                    if stat == .bed { return summary.values[.bed] != nil }
+                    return night.ring.count > 0 || ![Stat.ringMean, .ringMinimum, .ringBelow].contains(stat)
                 }
                 ForEach(shown, id: \.self) { stat in
-                    LabeledContent(stat.rawValue, value: stat.display(summary.values[stat])).monospacedDigit()
+                    let title = stat == .bed ? "Logged In bed intervals" : stat.rawValue
+                    LabeledContent(title, value: stat.display(summary.values[stat])).monospacedDigit()
                     if stat != .temperature { Divider() }
                 }
             }.padding().background(Color.tile, in: RoundedRectangle(cornerRadius: 18))
             Text(
                 (summary.sources + [
-                    "— means unknown. In bed requires recorded intervals. Motion alone does not confirm waking."
+                    "— means unknown. Logged In bed intervals count only explicit records. Motion alone does not confirm waking."
                 ]).joined(separator: "\n")
             ).font(.caption).foregroundStyle(.secondary)
             NotesBlock()
@@ -273,6 +278,10 @@ struct TrendsPage: View {
             Text("Across nights").font(.largeTitle.bold())
             Picker("Metric", selection: $stat) { ForEach(Stat.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
                 .pickerStyle(.menu)
+            if stat == .bed {
+                Text("This trend uses only logged In bed intervals. The timeline shows the full elapsed window.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             let values = store.nights.prefix(30).reversed().filter { $0.values[stat] != nil }
             if values.isEmpty {
                 Text("No values for this measure.").foregroundStyle(.secondary)
@@ -925,6 +934,50 @@ private struct WakeDial: View {
     }
 }
 
+private struct BedTimeRow: View {
+    let readings: SleepHighlights
+    @State private var showDetails = false
+
+    var body: some View {
+        if let window = readings.bedWindow {
+            VStack(spacing: 7) {
+                Button {
+                    showDetails.toggle()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "bed.double.fill").foregroundStyle(Color.sea)
+                        Text(readings.bedStartSource == nil ? "Est. time in bed" : "Time in bed")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Spacer(minLength: 4)
+                        Text(ringTime(window.duration))
+                            .font(.system(.headline, design: .rounded).monospacedDigit())
+                        Image(systemName: showDetails ? "chevron.up" : "chevron.down")
+                            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 12).frame(minHeight: 44)
+                    .background(Color.clockDisc, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(showDetails ? "Hide calculation" : "Show how time in bed was calculated")
+                if showDetails {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(WakeLabels.timeRange(window, precise: true)).fontWeight(.semibold)
+                        if let source = readings.bedStartSource {
+                            Text("Start from In bed · " + source)
+                        } else {
+                            Text("The first recorded stage estimates when you started trying to sleep.")
+                        }
+                        Text("Ends with the last sleep or Awake stage. The elapsed time includes awakenings and gaps, even if you got up.")
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8)
+                }
+            }
+        }
+    }
+}
+
 private struct SleepRings: View {
     let readings: SleepHighlights
     let style: RingAppearance
@@ -1013,7 +1066,11 @@ private struct SleepRings: View {
                 total
                 clockButton
             }
-            Divider()
+            if readings.bedWindow != nil {
+                BedTimeRow(readings: readings)
+            } else {
+                Divider()
+            }
             HStack(alignment: .top, spacing: 6) {
                 metric(
                     "Deep sleep", ringTime(readings.deep), fraction: readings.deepShare, tint: colors[1],

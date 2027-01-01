@@ -20,6 +20,7 @@ struct Dashboard: View {
     @State private var calendar = false
     @State private var editingLanes = false
     @State private var phoneSetup = false
+    @State private var showBedtimeMotion = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var ringStyle = RingAppearance.load()
     @State private var editingRings = false
@@ -72,6 +73,9 @@ struct Dashboard: View {
                     Button("Import from Files", systemImage: "folder") { store.filePicker = true }
                     Button("Review myAir", systemImage: "pencil") { store.editCPAP() }
                     Button("iPhone activity", systemImage: "iphone") { phoneSetup = true }
+                    if store.timeline?.highlights.bedWindow != nil {
+                        Button("iPhone movement", systemImage: "figure.walk") { showBedtimeMotion = true }
+                    }
                     Button("Last night", systemImage: "moon") { store.load(Pacific.day(Pacific.addDay(Date(), -1))) }
                     if store.tab == 0 {
                         Divider()
@@ -124,6 +128,11 @@ struct Dashboard: View {
             if scenePhase == .active { Task { await store.reloadPhone() } }
         }
         .sheet(isPresented: $phoneSetup) { PhoneSetup() }
+        .sheet(isPresented: $showBedtimeMotion) {
+            if let start = store.timeline?.highlights.bedWindow?.start {
+                BedtimeMotionView(bedtime: start).id(start)
+            }
+        }
         .sheet(isPresented: $editingLanes) {
             LaneEditor(
                 available: store.timeline?.available ?? [], hidden: store.hiddenMetrics,
@@ -823,15 +832,20 @@ private enum WakeLabels {
     static let seconds = Pacific.format("h:mm:ss a")
     static let zone = Pacific.format("z")
     static let exact = Pacific.format("h:mm:ss a z")
-    static func timeRange(_ interval: DateInterval, precise: Bool = false) -> String {
+    static func endpoints(_ interval: DateInterval, precise: Bool = false) -> (start: String, end: String) {
         let a = interval.start
         let b = interval.end
         if zone.string(from: a) != zone.string(from: b) {
-            return exact.string(from: a) + " – " + exact.string(from: b)
+            return (exact.string(from: a), exact.string(from: b))
         }
         let useSeconds = interval.duration < 60 || (precise && (Pacific.minute(a) != a || Pacific.minute(b) != b))
         let format = useSeconds ? seconds : short
-        return format.string(from: a) + " – " + format.string(from: b)
+        return (format.string(from: a), format.string(from: b))
+    }
+
+    static func timeRange(_ interval: DateInterval, precise: Bool = false) -> String {
+        let times = endpoints(interval, precise: precise)
+        return times.start + " – " + times.end
     }
 
     static func duration(_ event: DateInterval) -> String {
@@ -940,8 +954,25 @@ private struct BedtimeMotionView: View {
     @State private var changes: [String]?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("This iPhone · movement").fontWeight(.semibold).foregroundStyle(.primary)
+        NavigationStack {
+            Page {
+                Text(Pacific.label(Pacific.night(bedtime)) + " · " + WakeLabels.short.string(from: bedtime))
+                    .font(.headline)
+                activity
+            }
+            .navigationTitle("iPhone movement")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    @Environment(\.dismiss) private var dismiss
+
+    private var activity: some View {
+        VStack(alignment: .leading, spacing: 10) {
             if let changes {
                 ForEach(changes, id: \.self) { change in Text(change) }
                 Text("Nearest activity changes up to 30 min before and 15 min after the start. Phone movement doesn’t change the estimate.")
@@ -961,40 +992,35 @@ private struct BedtimeMotionView: View {
     }
 }
 
-private struct BedtimeDetails: View {
-    let evidence: BedtimeEvidence
-
-    private var explanation: String {
-        switch evidence.basis {
-        case .watchInBed: return "Starts at the Watch’s recorded In bed time."
-        case .maskOn: return "Uses the CPAP mask-on time. That session was active when the Watch recorded the first stage."
-        case .firstStage: return "Uses the first Watch stage. No earlier Watch bedtime or paired mask session covered that stage. You may have started trying to sleep earlier."
-        }
-    }
+private struct BedtimeTimeline: View {
+    let window: DateInterval
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(WakeLabels.timeRange(evidence.window, precise: true)).font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-            Text(explanation)
-            if let maskOn = evidence.maskOn {
-                LabeledContent("CPAP · Mask on", value: WakeLabels.short.string(from: maskOn))
-            }
-            LabeledContent("First Watch stage", value: WakeLabels.seconds.string(from: evidence.watchStart))
-            if let asleep = evidence.firstSleep {
-                LabeledContent("First sleep stage", value: WakeLabels.seconds.string(from: asleep))
-                if asleep > evidence.window.start {
-                    LabeledContent("To first recorded sleep", value: ringTime(asleep.timeIntervalSince(evidence.window.start)))
+        let times = WakeLabels.endpoints(window, precise: true)
+        let start = Circle().fill(Color.sea).frame(width: 10, height: 10)
+        let end = Circle().strokeBorder(Color.sea, lineWidth: 2).frame(width: 10, height: 10)
+        let line = Rectangle().fill(Color.sea.opacity(0.5))
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                Text(times.start).fixedSize()
+                HStack(spacing: 0) {
+                    start
+                    line.frame(minWidth: 32, maxWidth: .infinity).frame(height: 2)
+                    end
                 }
+                Text(times.end).fixedSize()
             }
-            LabeledContent("End of last Watch stage", value: WakeLabels.seconds.string(from: evidence.window.end))
-            Text(evidence.watchSource)
-            Text("Elapsed time includes awakenings and gaps, even if you got up.")
-            Divider()
-            BedtimeMotionView(bedtime: evidence.window.start).id(evidence.window.start)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack { start; Text(times.start) }
+                line.frame(width: 2, height: 18).padding(.leading, 4)
+                HStack { end; Text(times.end) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .font(.caption).foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8)
+        .font(.subheadline.weight(.semibold).monospacedDigit())
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Start \(times.start), end \(times.end)")
     }
 }
 
@@ -1023,9 +1049,9 @@ private struct BedTimeRow: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint(showDetails ? "Hide calculation" : "Show how time in bed was calculated")
+                .accessibilityHint(showDetails ? "Hide start and end times" : "Show start and end times")
                 if showDetails {
-                    BedtimeDetails(evidence: evidence)
+                    BedtimeTimeline(window: evidence.window)
                 }
             }
         }
